@@ -1,0 +1,55 @@
+[package]
+name = "crypto-kat"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.81"
+authors = ["Geralde Passchier", "GAP Chain Solutions"]
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/chainsoftware/crypto-kat"
+homepage = "https://chainsolutions.io"
+description = "Provider-agnostic Known Answer Test (KAT/CAST) startup self-test building block for FIPS 140-3 style cryptographic modules. Zero runtime dependencies."
+readme = "README.md"
+keywords = ["kat", "self-test", "fips", "cryptography", "no_std"]
+categories = ["cryptography", "no-std"]
+exclude = ["tools/__pycache__"]
+
+# No runtime dependencies by default: this crate contains no cryptography of its own.
+# serde is the only optional dependency, and it is off by default.
+[dependencies]
+serde = { version = "1", default-features = false, features = ["derive", "alloc"], optional = true }
+
+[features]
+default = [
+    "sha256", "blake3", "sha3-384", "sha3-512", "shake256",
+    "hmac-sha256", "aes-256-gcm", "chacha20-poly1305", "ml-dsa-65",
+    "x25519", "ml-kem-768",
+]
+sha256 = []
+blake3 = []
+sha3-384 = []
+sha3-512 = []
+shake256 = []
+hmac-sha256 = []
+aes-256-gcm = []
+chacha20-poly1305 = []
+ml-dsa-65 = []
+x25519 = []
+ml-kem-768 = []
+serde = ["dep:serde"]
+
+[[example]]
+name = "startup"
+required-features = ["sha256", "aes-256-gcm"]
+
+# Reference implementations used ONLY by the integration tests.
+[dev-dependencies]
+sha2 = "0.10"
+sha3 = "0.10"
+blake3 = "1"
+hmac = "0.12"
+aes-gcm = "0.10"
+chacha20poly1305 = "0.10"
+ml-dsa = "0.1"
+ml-kem = "0.2"
+x25519-dalek = "2"
+serde_json = "1"
