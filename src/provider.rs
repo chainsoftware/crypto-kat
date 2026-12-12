@@ -87,8 +87,14 @@ impl<F: Fn(&[u8], &[u8]) -> Vec<u8>> MacProvider for F {
     }
 }
 
-/// AEAD provider (AES-256-GCM, ChaCha20-Poly1305). Combined-tag convention:
-/// the ciphertext is followed by the 16-byte authentication tag.
+/// AEAD provider (AES-256-GCM, ChaCha20-Poly1305, XChaCha20-Poly1305). Combined-tag
+/// convention: the ciphertext is followed by the 16-byte authentication tag.
+///
+/// The nonce is a byte slice whose length is fixed by the algorithm under test:
+/// 12 bytes for AES-256-GCM and ChaCha20-Poly1305 (RFC 8439), 24 bytes for
+/// XChaCha20-Poly1305. A provider must not truncate, pad or reinterpret the nonce:
+/// a 12-byte ChaCha20-Poly1305 implementation wired into the XChaCha20-Poly1305 KAT
+/// produces a different ciphertext and is reported as a failure.
 pub trait AeadProvider {
     /// Encrypts `plaintext`; returns `ciphertext || tag` (tag = 16 bytes).
     fn encrypt(

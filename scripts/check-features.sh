@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export RUSTFLAGS="${RUSTFLAGS:-} -D warnings"
-FEATURES=(sha256 blake3 sha3-384 sha3-512 shake256 hmac-sha256 aes-256-gcm chacha20-poly1305 ml-dsa-65 x25519 ml-kem-768)
+FEATURES=(sha256 blake3 sha3-384 sha3-512 shake256 hmac-sha256 aes-256-gcm chacha20-poly1305 xchacha20-poly1305 ml-dsa-65 x25519 ml-kem-768)
 
 run() {
   echo "=== $*"

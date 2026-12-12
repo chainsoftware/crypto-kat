@@ -9,7 +9,10 @@ module to run before it is allowed to do work.
   default) adds `serde` support for `Algorithm`, `KatEntry` and `KatReport`.
 * **You bring the provider.** Pass your own implementation (native Rust, OpenSSL, a PKCS#11/HSM
   wrapper) as a trait object, a struct or a plain closure. The crate feeds it official NIST / RFC /
-  BLAKE3 test vectors and compares the result.
+  BLAKE3 / C2SP Wycheproof test vectors and compares the result.
+* **12 algorithms**, each behind its own Cargo feature: SHA-256, BLAKE3, SHA3-384, SHA3-512, SHAKE256,
+  HMAC-SHA256, AES-256-GCM, ChaCha20-Poly1305 (RFC 8439, 12-byte nonce), XChaCha20-Poly1305 (24-byte
+  nonce), ML-DSA-65, X25519 and ML-KEM-768.
 * **Structured, loggable results.** Each check yields a `KatEntry` that prints as
   `<algo> [<vector_id>] | computed=<computed> | expected=<expected> | OK|NOK`.
 * **Fail closed.** `KatSuite::finish()` returns `Err(KatReport)` if anything failed, and the report
@@ -71,6 +74,10 @@ AES-256-GCM [AES-256-GCM-CAVP-decrypt-FAIL-Count2/must-reject] | computed=reject
 ChaCha20-Poly1305 [ChaCha20-Poly1305-RFC8439-2.8.2/encrypt] | computed=d31a8d34648e60db7b86afbc53ef7ec2...7e902ecbd0600691[130B] | expected=d31a8d34648e60db7b86afbc53ef7ec2...7e902ecbd0600691[130B] | OK
 ChaCha20-Poly1305 [ChaCha20-Poly1305-RFC8439-2.8.2/decrypt] | computed=4c616469657320616e642047656e746c...642062652069742e[114B] | expected=4c616469657320616e642047656e746c...642062652069742e[114B] | OK
 ChaCha20-Poly1305 [ChaCha20-Poly1305-RFC8439-2.8.2/tamper-tag-bit] | computed=rejected | expected=rejected | OK
+XChaCha20-Poly1305 [XChaCha20-Poly1305-Wycheproof-tc1/encrypt] | computed=bd6d179d3e83d43b9576579493c0e939...47deafd8780acf49[130B] | expected=bd6d179d3e83d43b9576579493c0e939...47deafd8780acf49[130B] | OK
+XChaCha20-Poly1305 [XChaCha20-Poly1305-Wycheproof-tc1/decrypt] | computed=4c616469657320616e642047656e746c...642062652069742e[114B] | expected=4c616469657320616e642047656e746c...642062652069742e[114B] | OK
+XChaCha20-Poly1305 [XChaCha20-Poly1305-Wycheproof-tc1/tamper-tag-bit] | computed=rejected | expected=rejected | OK
+XChaCha20-Poly1305 [XChaCha20-Poly1305-Wycheproof-FAIL-tc146/must-reject] | computed=rejected | expected=rejected | OK
 ML-DSA-65 [ML-DSA-65-ACVP-sigGen-tc32/verify-valid] | computed=valid | expected=valid | OK
 ML-DSA-65 [ML-DSA-65-ACVP-sigGen-tc32/verify-mutated-signature] | computed=rejected | expected=rejected | OK
 ML-DSA-65 [ML-DSA-65-ACVP-sigGen-tc32/verify-mutated-message] | computed=rejected | expected=rejected | OK
@@ -79,7 +86,7 @@ X25519 [X25519-RFC7748-6.1-alice] | computed=4a5d9d5ba4ce2de1728e3bf480350f25e07
 X25519 [X25519-RFC7748-6.1-bob] | computed=4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742 | expected=4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742 | OK
 ML-KEM-768 [ML-KEM-768-ACVP-decaps-tc86] | computed=b7b86cecd1b330e902fa7f1b444d128ad918270b188c8444d84ffa2c0d72b936 | expected=b7b86cecd1b330e902fa7f1b444d128ad918270b188c8444d84ffa2c0d72b936 | OK
 ML-KEM-768 [ML-KEM-768-ACVP-decaps-implicit-reject-tc87] | computed=41560743cde4c33804bc96a9ffb50b03fc52c5fc86240e975951496234733037 | expected=41560743cde4c33804bc96a9ffb50b03fc52c5fc86240e975951496234733037 | OK
-31 KAT checks: 31 OK, 0 NOK
+35 KAT checks: 35 OK, 0 NOK
 ```
 
 Values longer than 128 characters are abbreviated in the plain form (`first32...last16[NB]`); format
@@ -127,7 +134,8 @@ All features are enabled by default; disable default features and pick only what
 | `shake256` | SHAKE256 | 56-byte XOF output | NIST ACVP-Server, SHAKE-256-FIPS202 |
 | `hmac-sha256` | HMAC-SHA256 | full 256-bit MAC. RFC 4231 cases 1 and 2 (20-byte and 4-byte keys), plus NIST examples at key lengths 32, 64 and 100 bytes. `kat_hmac_sha256_key_sizes` runs only the vectors a module's key-size range accepts | RFC 4231; NIST `hmac_sha256.pdf` |
 | `aes-256-gcm` | AES-256-GCM | encrypt, decrypt, flipped tag bit **must fail**, official NIST FAIL vector **must fail** | NIST CAVP gcmtestvectors.zip |
-| `chacha20-poly1305` | ChaCha20-Poly1305 | encrypt, decrypt, flipped tag bit **must fail** | RFC 8439 section 2.8.2 |
+| `chacha20-poly1305` | ChaCha20-Poly1305 (RFC 8439, **12-byte nonce**) | encrypt, decrypt, flipped tag bit **must fail** | RFC 8439 section 2.8.2 |
+| `xchacha20-poly1305` | XChaCha20-Poly1305 (**24-byte nonce**; a different algorithm from RFC 8439 ChaCha20-Poly1305) | Wycheproof tcId 1: encrypt, decrypt, flipped tag bit **must fail**; Wycheproof tcId 146 (invalid, modified tag) **must fail** | C2SP/wycheproof `testvectors_v1/xchacha20_poly1305_test.json` (tcId 1 is identical to `draft-irtf-cfrg-xchacha-03` A.3.1) |
 | `ml-dsa-65` | ML-DSA-65 | verify valid signature, mutated signature **must fail**, mutated message **must fail**; optional deterministic sign (byte-exact signature) | NIST ACVP-Server, ML-DSA-sigGen-FIPS204 |
 | `x25519` | X25519 | both directions of RFC 7748 §6.1 (Alice's scalar with Bob's public key, and the reverse) produce the same 32-byte shared secret | RFC 7748 section 6.1 |
 | `ml-kem-768` | ML-KEM-768 | decapsulation of a valid ciphertext, and decapsulation of a modified ciphertext (FIPS 203 implicit rejection: still a 32-byte shared secret, not an error) | NIST ACVP-Server, ML-KEM-encapDecap-FIPS203 |
@@ -138,7 +146,7 @@ field of every vector in [`crypto_kat::vectors`](src/vectors). The vector files 
 byte-for-byte from those sources by `tools/gen_vectors.py`; nothing is typed in by hand.
 
 Runner methods on `KatSuite`: `kat_sha256`, `kat_blake3`, `kat_sha3_384`, `kat_sha3_512`,
-`kat_shake256`, `kat_hmac_sha256`, `kat_hmac_sha256_key_sizes`, `kat_aes_256_gcm`, `kat_chacha20_poly1305`,
+`kat_shake256`, `kat_hmac_sha256`, `kat_hmac_sha256_key_sizes`, `kat_aes_256_gcm`, `kat_chacha20_poly1305`, `kat_xchacha20_poly1305`,
 `kat_ml_dsa_65_verify`, `kat_ml_dsa_65_sign`, `kat_x25519`, `kat_ml_kem_768_decaps`. Provider traits:
 `HashProvider`, `XofProvider`, `MacProvider`, `AeadProvider`, `MlDsa65VerifyProvider`,
 `MlDsa65SignProvider`, `X25519Provider`, `MlKem768DecapsProvider` (closures work for hash, XOF, MAC,
@@ -147,7 +155,10 @@ verify, sign, X25519 and ML-KEM-768 decapsulation; `AeadFns` wraps two closures 
 ## Conventions
 
 * **AEAD**: `encrypt` returns `ciphertext || 16-byte tag`; `decrypt` takes the same and must return
-  an error if authentication fails.
+  an error if authentication fails. The nonce is a byte slice: 12 bytes for AES-256-GCM and
+  ChaCha20-Poly1305, **24 bytes for XChaCha20-Poly1305**. Do not feed the RFC 8439 vectors through
+  XChaCha20-Poly1305 or the reverse: they are different algorithms, and a 12-byte ChaCha20-Poly1305
+  provider wired into `kat_xchacha20_poly1305` fails the KAT (it is tested).
 * **X25519**: `agree(scalar, point)` takes two 32-byte values and returns the 32-byte shared secret.
   The scalar is the RFC 7748 private key; the implementation is expected to clamp it.
 * **ML-KEM-768**: `decapsulate(dk, ciphertext)` takes the 2400-byte expanded decapsulation key and
@@ -168,7 +179,7 @@ cargo test --all-features
 ```
 
 `tests/kat_verification.rs` runs every algorithm against independent reference implementations
-(`sha2`, `sha3`, `blake3`, `hmac`, `aes-gcm`, `chacha20poly1305`, `ml-dsa`, `x25519-dalek`, `ml-kem`,
+(`sha2`, `sha3`, `blake3`, `hmac`, `aes-gcm`, `chacha20poly1305` (ChaCha20-Poly1305 and XChaCha20-Poly1305), `ml-dsa`, `x25519-dalek`, `ml-kem`,
 all **dev-dependencies only**) and proves that wrong digests, bad decrypts, providers that accept a
 tampered tag, providers that accept a bad ML-DSA-65 signature, a wrong X25519 shared secret, an
 ML-KEM-768 provider that errors on implicit rejection, and failing providers are all caught.

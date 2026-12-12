@@ -211,6 +211,24 @@ impl KatSuite {
         }
     }
 
+    /// An official AEAD vector that MUST be rejected: decryption has to return an error.
+    fn aead_reject_kat<P: AeadProvider + ?Sized>(
+        &mut self,
+        algo: Algorithm,
+        provider: &P,
+        v: &vectors::AeadRejectVector,
+    ) {
+        let (key, nonce, aad) = (
+            hex::decode(v.key_hex),
+            hex::decode(v.nonce_hex),
+            hex::decode(v.aad_hex),
+        );
+        let mut ct_and_tag = hex::decode(v.ct_hex);
+        ct_and_tag.extend_from_slice(&hex::decode(v.tag_hex));
+        let r = provider.decrypt(&key, &nonce, &aad, &ct_and_tag);
+        expect_rejected(self, algo, format!("{}/must-reject", v.id), r);
+    }
+
     /// AES-256-GCM KATs (NIST CAVP / SP 800-38D): encrypt, decrypt, a tampered
     /// tag bit that MUST be rejected, and an official NIST "FAIL" vector that
     /// MUST be rejected.
@@ -220,20 +238,7 @@ impl KatSuite {
             self.aead_kat(Algorithm::Aes256Gcm, provider, v, true);
         }
         for v in vectors::AES_256_GCM_REJECT_VECTORS {
-            let (key, nonce, aad) = (
-                hex::decode(v.key_hex),
-                hex::decode(v.nonce_hex),
-                hex::decode(v.aad_hex),
-            );
-            let mut ct_and_tag = hex::decode(v.ct_hex);
-            ct_and_tag.extend_from_slice(&hex::decode(v.tag_hex));
-            let r = provider.decrypt(&key, &nonce, &aad, &ct_and_tag);
-            expect_rejected(
-                self,
-                Algorithm::Aes256Gcm,
-                format!("{}/must-reject", v.id),
-                r,
-            );
+            self.aead_reject_kat(Algorithm::Aes256Gcm, provider, v);
         }
         self
     }
@@ -244,6 +249,40 @@ impl KatSuite {
     pub fn kat_chacha20_poly1305<P: AeadProvider + ?Sized>(&mut self, provider: &P) -> &mut Self {
         for v in vectors::CHACHA20_POLY1305_VECTORS {
             self.aead_kat(Algorithm::ChaCha20Poly1305, provider, v, true);
+        }
+        self
+    }
+
+    /// XChaCha20-Poly1305 KATs (24-byte / 192-bit nonce). This is **not** RFC 8439
+    /// ChaCha20-Poly1305: use [`kat_chacha20_poly1305`](Self::kat_chacha20_poly1305)
+    /// for the 12-byte-nonce algorithm.
+    ///
+    /// Runs the C2SP/wycheproof `testvectors_v1/xchacha20_poly1305_test.json`
+    /// vector `tcId 1` (identical to `draft-irtf-cfrg-xchacha-03` appendix A.3.1):
+    /// encrypt, decrypt and a tampered tag bit that MUST be rejected; plus the
+    /// Wycheproof `tcId 146` vector (invalid, modified tag) that MUST be rejected.
+    ///
+    /// ```
+    /// use crypto_kat::{AeadFns, KatSuite};
+    ///
+    /// // Deliberately broken provider (never authenticates), to show that the KAT fails closed.
+    /// let broken = AeadFns::new(
+    ///     |_key: &[u8], _nonce: &[u8], _aad: &[u8], pt: &[u8]| vec![0u8; pt.len() + 16],
+    ///     |_key: &[u8], _nonce: &[u8], _aad: &[u8], _ct: &[u8]| None,
+    /// );
+    /// let mut suite = KatSuite::new();
+    /// suite.kat_xchacha20_poly1305(&broken);
+    /// let report = suite.finish().unwrap_err();
+    /// assert!(report.to_string().contains("XChaCha20-Poly1305"));
+    /// assert!(report.to_string().contains(" | NOK"));
+    /// ```
+    #[cfg(feature = "xchacha20-poly1305")]
+    pub fn kat_xchacha20_poly1305<P: AeadProvider + ?Sized>(&mut self, provider: &P) -> &mut Self {
+        for v in vectors::XCHACHA20_POLY1305_VECTORS {
+            self.aead_kat(Algorithm::XChaCha20Poly1305, provider, v, true);
+        }
+        for v in vectors::XCHACHA20_POLY1305_REJECT_VECTORS {
+            self.aead_reject_kat(Algorithm::XChaCha20Poly1305, provider, v);
         }
         self
     }

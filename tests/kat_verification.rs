@@ -113,6 +113,20 @@ mod chacha_ref {
     }
 }
 
+#[cfg(feature = "xchacha20-poly1305")]
+mod xchacha_ref {
+    use chacha20poly1305::aead::{Aead, KeyInit, Payload};
+
+    pub fn encrypt(key: &[u8], nonce: &[u8], aad: &[u8], pt: &[u8]) -> Vec<u8> {
+        let c = chacha20poly1305::XChaCha20Poly1305::new_from_slice(key).unwrap();
+        c.encrypt(nonce.into(), Payload { msg: pt, aad }).unwrap()
+    }
+    pub fn decrypt(key: &[u8], nonce: &[u8], aad: &[u8], ct: &[u8]) -> Option<Vec<u8>> {
+        let c = chacha20poly1305::XChaCha20Poly1305::new_from_slice(key).unwrap();
+        c.decrypt(nonce.into(), Payload { msg: ct, aad }).ok()
+    }
+}
+
 #[cfg(feature = "x25519")]
 fn ref_x25519(scalar: &[u8; 32], point: &[u8; 32]) -> [u8; 32] {
     x25519_dalek::x25519(*scalar, *point)
@@ -301,6 +315,33 @@ fn ml_dsa_65_deterministic_sign_passes_against_ml_dsa_crate() {
     assert_all_ok(s, Algorithm::MlDsa65, 1);
 }
 
+#[cfg(feature = "xchacha20-poly1305")]
+#[test]
+fn xchacha20_poly1305_passes_against_chacha20poly1305_crate() {
+    let mut s = KatSuite::new();
+    s.kat_xchacha20_poly1305(&AeadFns::new(xchacha_ref::encrypt, xchacha_ref::decrypt));
+    // tcId 1: encrypt + decrypt + tampered tag; tcId 146: Wycheproof invalid (modified tag)
+    let report = assert_all_ok(s, Algorithm::XChaCha20Poly1305, 4);
+    let ids: Vec<_> = report
+        .entries()
+        .iter()
+        .map(|e| e.vector_id.as_str())
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            "XChaCha20-Poly1305-Wycheproof-tc1/encrypt",
+            "XChaCha20-Poly1305-Wycheproof-tc1/decrypt",
+            "XChaCha20-Poly1305-Wycheproof-tc1/tamper-tag-bit",
+            "XChaCha20-Poly1305-Wycheproof-FAIL-tc146/must-reject",
+        ]
+    );
+    assert!(report
+        .entries()
+        .iter()
+        .all(|e| e.algorithm == Algorithm::XChaCha20Poly1305));
+}
+
 /// Every algorithm in one suite, as a node would run them at startup.
 #[cfg(all(
     feature = "sha256",
@@ -311,6 +352,7 @@ fn ml_dsa_65_deterministic_sign_passes_against_ml_dsa_crate() {
     feature = "hmac-sha256",
     feature = "aes-256-gcm",
     feature = "chacha20-poly1305",
+    feature = "xchacha20-poly1305",
     feature = "ml-dsa-65",
     feature = "x25519",
     feature = "ml-kem-768"
@@ -319,6 +361,7 @@ fn ml_dsa_65_deterministic_sign_passes_against_ml_dsa_crate() {
 fn full_startup_suite_covers_every_algorithm_and_logs_lines() {
     let aes = AeadFns::new(aes_ref::encrypt, aes_ref::decrypt);
     let chacha = AeadFns::new(chacha_ref::encrypt, chacha_ref::decrypt);
+    let xchacha = AeadFns::new(xchacha_ref::encrypt, xchacha_ref::decrypt);
     let mut s = KatSuite::new();
     s.kat_sha256(&ref_sha256)
         .kat_blake3(&ref_blake3)
@@ -328,6 +371,7 @@ fn full_startup_suite_covers_every_algorithm_and_logs_lines() {
         .kat_hmac_sha256(&ref_hmac_sha256)
         .kat_aes_256_gcm(&aes)
         .kat_chacha20_poly1305(&chacha)
+        .kat_xchacha20_poly1305(&xchacha)
         .kat_ml_dsa_65_verify(&mldsa_ref::verify)
         .kat_ml_dsa_65_sign(&mldsa_ref::sign)
         .kat_x25519(&ref_x25519)
@@ -349,7 +393,7 @@ fn full_startup_suite_covers_every_algorithm_and_logs_lines() {
 
 #[test]
 fn algorithm_enum_names_every_algorithm() {
-    assert_eq!(Algorithm::ALL.len(), 11);
+    assert_eq!(Algorithm::ALL.len(), 12);
     let names: Vec<_> = Algorithm::ALL.iter().map(|a| a.name()).collect();
     assert_eq!(
         names,
@@ -362,6 +406,7 @@ fn algorithm_enum_names_every_algorithm() {
             "HMAC-SHA256",
             "AES-256-GCM",
             "ChaCha20-Poly1305",
+            "XChaCha20-Poly1305",
             "ML-DSA-65",
             "X25519",
             "ML-KEM-768"
@@ -379,6 +424,7 @@ fn algorithm_enum_names_every_algorithm() {
             "hmac-sha256",
             "aes-256-gcm",
             "chacha20-poly1305",
+            "xchacha20-poly1305",
             "ml-dsa-65",
             "x25519",
             "ml-kem-768"
@@ -391,7 +437,7 @@ fn empty_suite_with_required_algorithms_fails_closed() {
     let r = KatSuite::new()
         .finish_requiring(&Algorithm::ALL)
         .unwrap_err();
-    assert_eq!(r.failed_count(), 11);
+    assert_eq!(r.failed_count(), 12);
     assert!(r.to_string().contains("NOK"));
 }
 
@@ -612,6 +658,183 @@ mod chacha_failures {
             .failures()
             .any(|e| e.vector_id.ends_with("/tamper-tag-bit") && e.computed_hex == "accepted"));
         assert_eq!(r.failed_count(), 1);
+    }
+}
+
+#[cfg(feature = "xchacha20-poly1305")]
+mod xchacha_failures {
+    use super::*;
+
+    #[test]
+    fn bad_encrypt_is_caught() {
+        let p = AeadFns::new(
+            |_: &[u8], _: &[u8], _: &[u8], pt: &[u8]| vec![0u8; pt.len() + 16],
+            xchacha_ref::decrypt,
+        );
+        let mut s = KatSuite::new();
+        s.kat_xchacha20_poly1305(&p);
+        let r = assert_fails_closed(s);
+        assert!(r.failures().any(|e| e.vector_id.ends_with("/encrypt")));
+    }
+
+    #[test]
+    fn bad_decrypt_is_caught() {
+        let p = AeadFns::new(
+            xchacha_ref::encrypt,
+            |_: &[u8], _: &[u8], _: &[u8], c: &[u8]| Some(vec![0u8; c.len() - 16]),
+        );
+        let mut s = KatSuite::new();
+        s.kat_xchacha20_poly1305(&p);
+        let r = assert_fails_closed(s);
+        assert!(r.failures().any(|e| e.vector_id.ends_with("/decrypt")));
+    }
+
+    #[test]
+    fn provider_accepting_tampered_tag_is_caught() {
+        // Authenticates correctly when it can, but "decrypts" anything else to zeros.
+        let p = AeadFns::new(
+            xchacha_ref::encrypt,
+            |k: &[u8], n: &[u8], a: &[u8], c: &[u8]| {
+                Some(xchacha_ref::decrypt(k, n, a, c).unwrap_or_else(|| vec![0u8; c.len() - 16]))
+            },
+        );
+        let mut s = KatSuite::new();
+        s.kat_xchacha20_poly1305(&p);
+        let r = assert_fails_closed(s);
+        // The flipped bit on tcId 1 AND the official Wycheproof invalid vector tcId 146.
+        assert!(r
+            .failures()
+            .any(|e| e.vector_id.ends_with("/tamper-tag-bit") && e.computed_hex == "accepted"));
+        assert!(r
+            .failures()
+            .any(|e| e.vector_id.ends_with("-FAIL-tc146/must-reject")
+                && e.computed_hex == "accepted"
+                && e.expected_hex == "rejected"));
+        assert_eq!(r.failed_count(), 2);
+    }
+
+    #[test]
+    fn provider_that_accepts_everything_is_caught() {
+        let p = AeadFns::new(
+            xchacha_ref::encrypt,
+            |k: &[u8], n: &[u8], a: &[u8], c: &[u8]| {
+                // Ignores the tag completely: strips it and decrypts the body unauthenticated.
+                let body = &c[..c.len() - 16];
+                let mut out = xchacha_ref::encrypt(k, n, a, &vec![0u8; body.len()]);
+                out.truncate(body.len());
+                for (o, b) in out.iter_mut().zip(body) {
+                    *o ^= *b;
+                }
+                // out is now body XOR keystream, i.e. the plaintext, with no authentication.
+                Some(out)
+            },
+        );
+        let mut s = KatSuite::new();
+        s.kat_xchacha20_poly1305(&p);
+        let r = assert_fails_closed(s);
+        assert!(r.failures().all(|e| e.computed_hex == "accepted"));
+        assert_eq!(r.failed_count(), 2);
+    }
+
+    #[test]
+    fn rfc8439_chacha20_poly1305_wired_into_the_xchacha_kat_is_caught() {
+        // The classic mistake: a 12-byte-nonce ChaCha20-Poly1305 that silently uses only the
+        // first 12 bytes of the 24-byte nonce. It is a different algorithm and MUST NOT pass.
+        use chacha20poly1305::aead::{Aead, KeyInit, Payload};
+        let enc = |key: &[u8], nonce: &[u8], aad: &[u8], pt: &[u8]| {
+            let c = chacha20poly1305::ChaCha20Poly1305::new_from_slice(key).unwrap();
+            c.encrypt((&nonce[..12]).into(), Payload { msg: pt, aad })
+                .unwrap()
+        };
+        let dec = |key: &[u8], nonce: &[u8], aad: &[u8], ct: &[u8]| {
+            let c = chacha20poly1305::ChaCha20Poly1305::new_from_slice(key).unwrap();
+            c.decrypt((&nonce[..12]).into(), Payload { msg: ct, aad })
+                .ok()
+        };
+        let mut s = KatSuite::new();
+        s.kat_xchacha20_poly1305(&AeadFns::new(enc, dec));
+        let r = assert_fails_closed(s);
+        assert!(r.failures().any(|e| e.vector_id.ends_with("tc1/encrypt")));
+        assert!(r.failures().any(|e| e.vector_id.ends_with("tc1/decrypt")));
+    }
+
+    #[test]
+    fn provider_error_is_caught() {
+        struct Failing;
+        impl AeadProvider for Failing {
+            fn encrypt(
+                &self,
+                _: &[u8],
+                _: &[u8],
+                _: &[u8],
+                _: &[u8],
+            ) -> Result<Vec<u8>, ProviderError> {
+                Err(ProviderError::new("PKCS#11 CKR_DEVICE_ERROR"))
+            }
+            fn decrypt(
+                &self,
+                _: &[u8],
+                _: &[u8],
+                _: &[u8],
+                _: &[u8],
+            ) -> Result<Vec<u8>, ProviderError> {
+                Err(ProviderError::new("PKCS#11 CKR_DEVICE_ERROR"))
+            }
+        }
+        let mut s = KatSuite::new();
+        s.kat_xchacha20_poly1305(&Failing);
+        let r = assert_fails_closed(s);
+        // Both positive checks (encrypt, decrypt) fail on a provider error; the negative
+        // checks "pass" because an erroring provider has rejected the input.
+        assert_eq!(r.failed_count(), 2);
+        assert!(r.failures().all(|e| e.computed_hex == "error"));
+    }
+
+    #[test]
+    fn vector_sizes_match_wycheproof_and_draft_a_3_1() {
+        use crypto_kat::vectors::*;
+        assert_eq!(XCHACHA20_POLY1305_VECTORS.len(), 1);
+        assert_eq!(XCHACHA20_POLY1305_REJECT_VECTORS.len(), 1);
+        let v = &XCHACHA20_POLY1305_VECTORS[0];
+        assert_eq!(v.id, "XChaCha20-Poly1305-Wycheproof-tc1");
+        assert!(v.source.contains("tcId=1,"));
+        assert_eq!(v.key_hex.len(), 64); // 256-bit key
+        assert_eq!(v.nonce_hex.len(), 48); // 192-bit (24-byte) nonce, NOT 12 bytes
+        assert_eq!(v.tag_hex.len(), 32); // 128-bit tag
+        assert_eq!(v.aad_hex, "50515253c0c1c2c3c4c5c6c7");
+        assert_eq!(v.pt_hex.len(), 228); // 114-byte plaintext, non-empty
+        assert_eq!(v.ct_hex.len(), v.pt_hex.len());
+        // draft-irtf-cfrg-xchacha-03 appendix A.3.1
+        assert_eq!(
+            v.nonce_hex,
+            "404142434445464748494a4b4c4d4e4f5051525354555657"
+        );
+        assert_eq!(v.tag_hex, "c0875924c1c7987947deafd8780acf49");
+        let r = &XCHACHA20_POLY1305_REJECT_VECTORS[0];
+        assert_eq!(r.id, "XChaCha20-Poly1305-Wycheproof-FAIL-tc146");
+        assert!(r.source.contains("tcId=146,"));
+        assert_eq!(r.key_hex.len(), 64);
+        assert_eq!(r.nonce_hex.len(), 48);
+        assert_eq!(r.tag_hex.len(), 32);
+    }
+
+    #[test]
+    fn reference_crate_itself_rejects_the_wycheproof_invalid_vector() {
+        // Sanity-check the vector against the independent implementation, outside the suite.
+        let r = &crypto_kat::vectors::XCHACHA20_POLY1305_REJECT_VECTORS[0];
+        let unhex = |h: &str| -> Vec<u8> {
+            (0..h.len() / 2)
+                .map(|i| u8::from_str_radix(&h[2 * i..2 * i + 2], 16).unwrap())
+                .collect()
+        };
+        let ct_and_tag = [unhex(r.ct_hex), unhex(r.tag_hex)].concat();
+        assert!(xchacha_ref::decrypt(
+            &unhex(r.key_hex),
+            &unhex(r.nonce_hex),
+            &unhex(r.aad_hex),
+            &ct_and_tag
+        )
+        .is_none());
     }
 }
 

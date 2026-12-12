@@ -6,7 +6,7 @@
 //! The crate contains **no cryptography and, by default, has zero runtime dependencies**
 //! (the optional `serde` feature adds exactly one, `serde`). You
 //! pass in your own providers (native Rust, OpenSSL, a PKCS#11/HSM wrapper, plain
-//! closures) and it runs official NIST / RFC / BLAKE3 test vectors through them,
+//! closures) and it runs official NIST / RFC / BLAKE3 / C2SP Wycheproof test vectors through them,
 //! recording one [`KatEntry`] per check. [`KatSuite::finish`] is fail-closed:
 //! any failure returns `Err(KatReport)` that still contains every line.
 //!

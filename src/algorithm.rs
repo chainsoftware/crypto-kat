@@ -23,8 +23,11 @@ pub enum Algorithm {
     HmacSha256,
     /// AES-256-GCM (NIST SP 800-38D).
     Aes256Gcm,
-    /// ChaCha20-Poly1305 AEAD (RFC 8439).
+    /// ChaCha20-Poly1305 AEAD (RFC 8439, 12-byte nonce).
     ChaCha20Poly1305,
+    /// XChaCha20-Poly1305 AEAD (24-byte nonce). Not covered by RFC 8439; the vectors
+    /// come from C2SP/wycheproof, see `VECTORS.md`.
+    XChaCha20Poly1305,
     /// ML-DSA-65 (FIPS 204).
     MlDsa65,
     /// X25519 Diffie-Hellman (RFC 7748).
@@ -35,7 +38,7 @@ pub enum Algorithm {
 
 impl Algorithm {
     /// Every algorithm known to this crate.
-    pub const ALL: [Algorithm; 11] = [
+    pub const ALL: [Algorithm; 12] = [
         Algorithm::Sha256,
         Algorithm::Blake3,
         Algorithm::Sha3_384,
@@ -44,6 +47,7 @@ impl Algorithm {
         Algorithm::HmacSha256,
         Algorithm::Aes256Gcm,
         Algorithm::ChaCha20Poly1305,
+        Algorithm::XChaCha20Poly1305,
         Algorithm::MlDsa65,
         Algorithm::X25519,
         Algorithm::MlKem768,
@@ -60,6 +64,7 @@ impl Algorithm {
             Algorithm::HmacSha256 => "HMAC-SHA256",
             Algorithm::Aes256Gcm => "AES-256-GCM",
             Algorithm::ChaCha20Poly1305 => "ChaCha20-Poly1305",
+            Algorithm::XChaCha20Poly1305 => "XChaCha20-Poly1305",
             Algorithm::MlDsa65 => "ML-DSA-65",
             Algorithm::X25519 => "X25519",
             Algorithm::MlKem768 => "ML-KEM-768",
@@ -77,6 +82,7 @@ impl Algorithm {
             Algorithm::HmacSha256 => "hmac-sha256",
             Algorithm::Aes256Gcm => "aes-256-gcm",
             Algorithm::ChaCha20Poly1305 => "chacha20-poly1305",
+            Algorithm::XChaCha20Poly1305 => "xchacha20-poly1305",
             Algorithm::MlDsa65 => "ml-dsa-65",
             Algorithm::X25519 => "x25519",
             Algorithm::MlKem768 => "ml-kem-768",

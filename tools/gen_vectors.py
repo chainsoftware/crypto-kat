@@ -11,6 +11,10 @@ byte-for-byte from one of the following pinned, public sources.
     gcmDecrypt256.rsp
   * BLAKE3 reference repo (BLAKE3-team/BLAKE3), commit BLAKE3_COMMIT:
       test_vectors/test_vectors.json
+  * C2SP/wycheproof (https://github.com/C2SP/wycheproof), commit WYCHEPROOF_COMMIT:
+      testvectors_v1/xchacha20_poly1305_test.json (XChaCha20-Poly1305, 24-byte nonce),
+      tcId 1 (cross-checked against draft-irtf-cfrg-xchacha-03 appendix A.3.1) and
+      tcId 146 (invalid, flipped tag bit: must be rejected). The file's SHA-256 is pinned.
   * RFC 4231 (HMAC-SHA-256 test cases 1 and 2), RFC 8439 section 2.8.2,
     RFC 7748 section 6.1 (X25519, both directions)
   * NIST HMAC-SHA-256 examples (hmac_sha256.pdf), full 32-byte tags at key
@@ -24,6 +28,11 @@ import hashlib, hmac, io, json, os, re, subprocess, sys, urllib.request, zipfile
 
 ACVP_COMMIT = "c719d09ba78c58c8a2083f0967c23fafb2e088bc"
 BLAKE3_COMMIT = "3d2992d47ca48a023da9f20dd458d1dadc3ab895"
+# C2SP/wycheproof main at the time of vendoring (the file itself was last changed in e0df04e0c033).
+WYCHEPROOF_COMMIT = "c0cfeee0654850a5f407628a00381e6e685227cd"
+WYCHEPROOF_XCHACHA_SHA256 = "a79de072571b90eb40c3a63ce0c7f75dcb4b62323c8870228e1f61dcc61d63a9"
+WYCHEPROOF_XCHACHA_URL = "https://raw.githubusercontent.com/C2SP/wycheproof/%s/testvectors_v1/xchacha20_poly1305_test.json" % WYCHEPROOF_COMMIT
+XCHACHA_DRAFT_URL = "https://www.ietf.org/archive/id/draft-irtf-cfrg-xchacha-03.txt"
 ACVP_RAW = "https://raw.githubusercontent.com/usnistgov/ACVP-Server/%s/gen-val/json-files" % ACVP_COMMIT
 GCM_ZIP = "https://csrc.nist.gov/CSRC/media/Projects/Cryptographic-Algorithm-Validation-Program/documents/mac/gcmtestvectors.zip"
 BLAKE3_URL = "https://raw.githubusercontent.com/BLAKE3-team/BLAKE3/%s/test_vectors/test_vectors.json" % BLAKE3_COMMIT
@@ -275,6 +284,79 @@ write("chacha20_poly1305.rs", "use super::AeadVector;\n\npub const CHACHA20_POLY
       "    AeadVector {\n        id: %s,\n        source: %s,\n        key_hex: %s,\n        nonce_hex: %s,\n        aad_hex: %s,\n        pt_hex: %s,\n        ct_hex: %s,\n        tag_hex: %s,\n    },\n];\n"
       % (q("ChaCha20-Poly1305-RFC8439-2.8.2"), q("RFC 8439 section 2.8.2 (Example and Test Vector for AEAD_CHACHA20_POLY1305)"),
          q(key), q(nonce), q(aad), q(pt), q(ct), q(tag)))
+
+# ---- XChaCha20-Poly1305 (C2SP/wycheproof testvectors_v1, 24-byte nonce) ----
+# RFC 8439 only defines the 12-byte-nonce ChaCha20-Poly1305. The XChaCha20 CFRG draft
+# (draft-irtf-cfrg-xchacha-03) expired and never became an RFC, so the vectors come from
+# C2SP/wycheproof. tcId 1 is the draft's appendix A.3.1 vector and is cross-checked against the
+# draft text below; tcId 146 is an invalid vector (one flipped tag bit) that MUST be rejected.
+xc_path = fetch(WYCHEPROOF_XCHACHA_URL, "xchacha20_poly1305_test.json")
+xc_raw = open(xc_path, "rb").read()
+if hashlib.sha256(xc_raw).hexdigest() != WYCHEPROOF_XCHACHA_SHA256:
+    raise SystemExit("xchacha20_poly1305_test.json SHA-256 differs from the pinned value (%s)" % hashlib.sha256(xc_raw).hexdigest())
+xc = json.loads(xc_raw)
+assert xc["algorithm"] == "XCHACHA20-POLY1305" and xc["schema"] == "aead_test_schema_v1.json", (xc["algorithm"], xc["schema"])
+xc_tests = {}
+for g in xc["testGroups"]:
+    for t in g["tests"]:
+        xc_tests[t["tcId"]] = (g, t)
+assert len(xc_tests) == xc["numberOfTests"], (len(xc_tests), xc["numberOfTests"])
+xc_version = xc["testGroups"][0]["source"]["version"]
+
+
+def xc_check(tc, result, flag):
+    g, t = xc_tests[tc]
+    if (g["ivSize"], g["keySize"], g["tagSize"]) != (192, 256, 128):
+        raise SystemExit("Wycheproof tcId %d is not 256-bit key / 192-bit nonce / 128-bit tag" % tc)
+    if t["result"] != result or flag not in t["flags"]:
+        raise SystemExit("Wycheproof tcId %d is %s %s, expected %s %s" % (tc, t["result"], t["flags"], result, flag))
+    if len(t["key"]) != 64 or len(t["iv"]) != 48 or len(t["tag"]) != 32:
+        raise SystemExit("Wycheproof tcId %d has wrong key/iv/tag length" % tc)
+    return t
+
+
+xc1 = xc_check(1, "valid", "Ktv")
+xc146 = xc_check(146, "invalid", "ModifiedTag")
+# tcId 146's own comment says which tag is the correct one; it differs from the vector tag in exactly bit 0 of the first tag byte.
+exp_tag = re.search(r"expected tag:([0-9a-f]{32})", xc146["comment"]).group(1)
+assert int(exp_tag, 16) ^ int(xc146["tag"], 16) == 1 << 120, "tcId 146 is not a single flipped bit 0 of the tag"
+
+# Cross-check tcId 1 bit for bit against draft-irtf-cfrg-xchacha-03 appendix A.3.1.
+draft = open(fetch(XCHACHA_DRAFT_URL, "draft-irtf-cfrg-xchacha-03.txt"), encoding="utf-8").read()
+a31 = draft[draft.rindex("A.3.1.  AEAD_XCHACHA20_POLY1305\n"):]
+a31 = a31[:a31.index("A.3.2.")]
+
+
+def draft_hex(label):
+    k = a31.index("   " + label + ":\n") + len(label) + 5
+    out = ""
+    for ln in a31[k:].split("\n"):
+        m = re.fullmatch(r"\s+([0-9a-f]+)", ln)
+        if m:
+            out += m.group(1)
+        elif out and ln.strip():
+            break
+        elif out and not ln.strip():
+            break
+    return out
+
+
+for label, field in (("Plaintext", "msg"), ("AAD", "aad"), ("Key", "key"), ("IV", "iv"), ("Ciphertext", "ct"), ("Tag", "tag")):
+    if draft_hex(label) != xc1[field]:
+        raise SystemExit("Wycheproof tcId 1 field %s differs from draft-irtf-cfrg-xchacha-03 A.3.1" % label)
+assert len(xc1["iv"]) == 48 and len(xc146["iv"]) == 48
+
+xc_src = "C2SP/wycheproof@%s testvectors_v1/xchacha20_poly1305_test.json (Wycheproof %s, XCHACHA20-POLY1305, 256-bit key, 192-bit nonce, 128-bit tag)" % (WYCHEPROOF_COMMIT[:12], xc_version)
+write("xchacha20_poly1305.rs", "use super::{AeadRejectVector, AeadVector};\n\npub const XCHACHA20_POLY1305_VECTORS: &[AeadVector] = &[\n"
+      "    AeadVector {\n        id: %s,\n        source: %s,\n        key_hex: %s,\n        nonce_hex: %s,\n        aad_hex: %s,\n        pt_hex: %s,\n        ct_hex: %s,\n        tag_hex: %s,\n    },\n];\n\n"
+      % (q("XChaCha20-Poly1305-Wycheproof-tc1"),
+         q(xc_src + ", tcId=1, result=valid, flags=Ktv; identical to draft-irtf-cfrg-xchacha-03 appendix A.3.1 (AEAD_XCHACHA20_POLY1305)"),
+         q(xc1["key"]), q(xc1["iv"]), q(xc1["aad"]), q(xc1["msg"]), q(xc1["ct"]), q(xc1["tag"]))
+      + "pub const XCHACHA20_POLY1305_REJECT_VECTORS: &[AeadRejectVector] = &[\n"
+      "    AeadRejectVector {\n        id: %s,\n        source: %s,\n        key_hex: %s,\n        nonce_hex: %s,\n        aad_hex: %s,\n        ct_hex: %s,\n        tag_hex: %s,\n    },\n];\n"
+      % (q("XChaCha20-Poly1305-Wycheproof-FAIL-tc146"),
+         q(xc_src + ", tcId=146, result=invalid, flags=ModifiedTag (bit 0 of the tag flipped, empty plaintext: must be rejected)"),
+         q(xc146["key"]), q(xc146["iv"]), q(xc146["aad"]), q(xc146["ct"]), q(xc146["tag"])))
 
 # ---- ML-DSA-65 (ACVP sigGen, deterministic, external interface, pure) ----
 j = acvp("ML-DSA-sigGen-FIPS204")
